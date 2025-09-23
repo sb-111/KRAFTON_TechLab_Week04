@@ -33,6 +33,7 @@ bool FObjImporter::ParseObjFile(const FString& FileName, FObjInfo& OutObjInfo)
 	}
 
 	FString Line;
+	FString CurrentMaterialName;
 	uint32 FaceCount = 0; // 현재까지 파싱된 면(face) 개수 추적
 
 	// 파일 끝까지 한줄 씩 읽기
@@ -112,20 +113,51 @@ bool FObjImporter::ParseObjFile(const FString& FileName, FObjInfo& OutObjInfo)
 				// '/'의 존재 여부와 위치를 통해 3가지 주요 형식 구분
 				if (Pos != FString::npos && Normal != FString::npos && Normal > Pos + 1)
 				{
-					// 형식: v/vt/vn
+					// 형식: v/vt/vn (예: "10/5/12")
 					// 첫번째 '/'와 두번째 '/'가 모두 존재하고, 서로 붙어있지 않음 (v//vn 아님)
 					UVIndex = std::stoi(FaceData.substr(Pos + 1, Normal - Pos - 1));
 					NormalIndex = std::stoi(FaceData.substr(Normal + 1));
 				}
-				else if (Pos != FString::npos && Normal == FString::npos)
+				else if (Pos != std::string::npos && Normal == std::string::npos)
 				{
-					// 형식:   
+					// 형식: "v/vt" (예: "10/5")
+					// 첫 번째 '/'는 있지만, 두 번째 '/'는 없음q
+					UVIndex = std::stoi(FaceData.substr(Pos + 1));
+				}
+				else if (Pos != std::string::npos && Normal != std::string::npos && Normal == Pos + 1)
+				{
+					// 형식: "v//vn" (예: "10//12")
+					// 두 '/'가 연달아 붙어있음. UV 정보가 생략된 경우
+					NormalIndex = std::stoi(FaceData.substr(Normal + 1));
+					UVIndex = 0; // UV 인덱스는 없으므로 0으로 설정
 				}
 
+				// .obj 파일의 인덱스는 1부터 시작하지만, c++ 배열은 0부터 시작
+				// 따라서 파일에서 읽은 인덱스에 1을 빼서 0-based index화
+				if (PosIndex == 0)
+				{
+					// 1-based 인덱스에서 0은 유효하지 않은 값이므로 에러 처리 후 건너뜁니다.
+					UE_LOG("Error: Invalid PosIndex 0 found. Skipping.");
+					continue;
+				}
+
+				// 파싱된 인덱스를 각 배열에 저장
+				OutObjInfo.PositionIndices.Add(PosIndex - 1);
+
+				// UV나 Normal 인덱스가 0이라는 것은 (파싱 과정에서 초기값 0이거나, v//vn 형식)
+				// 해당 데이터가 없다는 의미. Add(0-1) 같은 음수 인덱싱을 방지하기 위해
+				// 0보다 클 때만 1을 빼주고, 아니면 그냥 0을 저장하여 안전하게 처리
+				OutObjInfo.UVIndices.Add(UVIndex > 0 ? UVIndex - 1 : 0);
+				OutObjInfo.NormalIndices.Add(NormalIndex > 0 ? NormalIndex - 1 : 0);
 
 			}
+			// 이 'f' 라인의 모든 꼭짓점 처리가 끝나면, 전체 면 개수를 1증가시킴
+			// 이 'FaceCount'는 'usemtl'이 호출될 때 현재 머티리얼 그룹이 몇번째 면부터 시작하는지
+			// 기록하는 데 매우 중요한 값
+			FaceCount++;
 		}
 	}
+	return true;
 }
 bool FObjImporter::ParseMtlFile(const path& FilePath, TArray<FObjMaterialInfo>& OutMaterials)
 {
@@ -136,6 +168,7 @@ bool FObjImporter::ParseMtlFile(const path& FilePath, TArray<FObjMaterialInfo>& 
 		return false;
 	}
 	FObjMaterialInfo CurrentMaterial;
+	bool bFirstMaterial = true;
 	FString Line;
 	while (std::getline(File, Line))
 	{
@@ -203,4 +236,119 @@ bool FObjImporter::ParseMtlFile(const path& FilePath, TArray<FObjMaterialInfo>& 
 		OutMaterials.Add(CurrentMaterial);
 	}
 	return true;
+}
+void FObjImporter::ConvertObjToStaticMesh(const FObjInfo& ObjInfo, FStaticMesh& OutStaticMesh)
+{
+	std::unordered_map<FString, uint32> VertexMap;
+
+	for (size_t Idx = 0; Idx < ObjInfo.PositionIndices.size(); ++Idx)
+	{
+		uint32 PosIndex = ObjInfo.PositionIndices[Idx];
+		uint32 UVIndex = ObjInfo.UVIndices[Idx];
+		uint32 NormalIndex = ObjInfo.NormalIndices[Idx];
+
+		FString VertexKey = std::format("{}_{}_{}", PosIndex, UVIndex, NormalIndex);
+
+		uint32 VertexIndex;
+		auto It = VertexMap.find(VertexKey);
+
+		if (It != VertexMap.end())
+		{
+			// Already Vertex Exists
+			VertexIndex = It->second;
+		}
+		else
+		{
+			FNormalVertex Vertex;
+			//Vertex.Pos = ObjInfo.Positions[PosIndex];
+			Vertex.Pos = { ObjInfo.Positions[PosIndex].X,-ObjInfo.Positions[PosIndex].Y,ObjInfo.Positions[PosIndex].Z };
+
+			if (UVIndex < ObjInfo.UVs.size()) {
+				Vertex.Tex = { ObjInfo.UVs[UVIndex].X, 1.0f - ObjInfo.UVs[UVIndex].Y };
+			}
+			else { Vertex.Tex = FVector2(0.0f, 0.0f); }
+
+			if (NormalIndex < ObjInfo.Normals.size()) { Vertex.Normal = PositionToUEBasis(ObjInfo.Normals[NormalIndex]); }
+			else { Vertex.Normal = FVector(0.0f, 0.0f, 1.0f); }
+
+			Vertex.Color = { static_cast<float>(rand()) / RAND_MAX ,
+				static_cast<float>(rand()) / RAND_MAX ,
+				static_cast<float>(rand()) / RAND_MAX ,
+				1.0f };
+			VertexIndex = OutStaticMesh.Vertices.size();
+			OutStaticMesh.Vertices.Add(Vertex);
+			VertexMap[VertexKey] = VertexIndex;
+		}
+
+		// 실제 의미있는 인덱스 추가
+		OutStaticMesh.Indices.Add(VertexIndex);
+	}
+
+	// Material Section 처리 (기존과 동일하지만 주석 추가)
+	for (int32 Idx = 0; Idx < ObjInfo.MaterialGroups.Num(); ++Idx)
+	{
+		const auto& Group = ObjInfo.MaterialGroups[Idx];
+		FStaticMeshSection NewSection;
+		NewSection.MaterialIndex = Group.MaterialIndex;
+		NewSection.FirstIndex = Group.FirstFaceIndex * 3; // 1개 면 = 3개 인덱스
+
+		if (Idx + 1 < ObjInfo.MaterialGroups.Num())
+		{
+			// 다음 그룹까지의 면 개수 * 3
+			NewSection.NumIndices = (ObjInfo.MaterialGroups[Idx + 1].FirstFaceIndex - Group.FirstFaceIndex) * 3;
+		}
+		else
+		{
+			// 마지막 그룹 - 끝까지의 면 개수 * 3
+			uint32 TotalFaces = ObjInfo.PositionIndices.size() / 3;
+			NewSection.NumIndices = (TotalFaces - Group.FirstFaceIndex) * 3;
+		}
+
+		OutStaticMesh.Sections.Add(NewSection);
+	}
+
+	// Material 정보 복사 (기존과 동일)
+	for (const FObjMaterialInfo& ObjMat : ObjInfo.Materials)
+	{
+		FStaticMaterial StaticMat;
+		StaticMat.Name = ObjMat.Name;
+		StaticMat.AmbientColor = ObjMat.AmbientColor;
+		StaticMat.DiffuseColor = ObjMat.DiffuseColor;
+		StaticMat.SpecularColor = ObjMat.SpecularColor;
+		StaticMat.SpecularExponent = ObjMat.SpecularExponent;
+		StaticMat.Alpha = ObjMat.Alpha;
+		StaticMat.SpecularPath = ObjMat.SpecularPath;
+		StaticMat.DiffusePath = ObjMat.DiffuseTexturePath;
+
+		if (!ObjMat.DiffuseTexturePath.empty())
+		{
+			StaticMat.DiffusePath = ObjMat.DiffuseTexturePath;
+			StaticMat.bUseTexture = true;
+		}
+		//StaticMat.bUseTexture =
+		// 
+		//if (!ObjMat.DiffuseTexturePath.empty())
+		//{
+		//	//StaticMat.DiffuseSRV = UResourceManager::GetInstance().GetTexture(ObjMat.DiffuseTexturePath);
+		//}
+		//if (!ObjMat.NormalTexturePath.empty())
+		//{
+		//	//StaticMat.NormalSRV = UResourceManager::GetInstance().GetTexture(ObjMat.NormalTexturePath);
+		//}
+
+		OutStaticMesh.Materials.Add(StaticMat);
+	}
+
+	// If no material groups were defined in the OBJ (no 'usemtl'),
+	// create a single default section covering the whole index range
+	if (OutStaticMesh.Sections.IsEmpty() && !OutStaticMesh.Indices.IsEmpty())
+	{
+		FStaticMeshSection DefaultSection;
+		DefaultSection.FirstIndex = 0;
+		DefaultSection.NumIndices = static_cast<uint32>(OutStaticMesh.Indices.size());
+		DefaultSection.MaterialIndex = -1; // no material -> render with vertex color
+		OutStaticMesh.Sections.Add(DefaultSection);
+	}
+
+	UE_LOG("Vertex optimization: %d indices -> %d unique vertices", ObjInfo.PositionIndices.size(), OutStaticMesh.Vertices.size());
 }

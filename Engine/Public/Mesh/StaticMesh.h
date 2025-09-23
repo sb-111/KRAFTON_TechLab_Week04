@@ -12,7 +12,21 @@ struct FNormalVertex
 	FVector4 Color;
 	FVector2 Tex;
 };
+struct FStaticMaterial
+{
+	FString Name;
+	FVector AmbientColor;
+	FVector DiffuseColor;
+	FVector SpecularColor;
+	float SpecularExponent;
+	float Alpha;
+	FString SpecularPath;
+	FString DiffusePath;
+	//ID3D11ShaderResourceView* DiffuseSRV = nullptr;
+	ID3D11ShaderResourceView* TextureSRV = nullptr;
+	bool bUseTexture = false;
 
+};
 /*
 * @brief '메시의 일부를 정의'하는 구조체, 다중 머티리얼을 구현하는 핵심
 * 각 섹션은 '특정 머티리얼을 사용'하며, 인덱스 버퍼의 특정 범위를 렌더링함
@@ -32,10 +46,11 @@ struct FMeshSection
 struct FStaticMesh
 {
 	FString PathFileName;
-
 	TArray<FNormalVertex> Vertices; // 중복 없는 모든 정점 데이터
 	TArray<uint32> Indices;			// 삼각형 구성 위한 인덱스 데이터
+
 	TArray<FMeshSection> Sections;  // 다중 머티리얼 위한 섹션 목록
+	TArray<FStaticMaterial> Materials;
 	//TArray<UMaterial*> DefaultMaterials; // 각 섹션(머티리얼 슬롯)에 대한 기본 머티리얼 에셋 목록
 
 	uint32 VertexCount = 0;

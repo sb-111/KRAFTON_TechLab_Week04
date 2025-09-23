@@ -3,6 +3,7 @@
 #include "Public/Core/Object.h"
 
 struct FStaticMesh;
+struct FNormalVertex;
 
 /**
 * @brief '*.obj' 파일로부터 파싱된 'raw 데이터'
@@ -17,7 +18,7 @@ struct FObjInfo
 
 	// 'f' 라인에서 파싱된 인덱스들을 순서대로 저장하는 배열들
 	// 모든 면의 인덱스가 거대한 스트림처럼 저장
-	TArray<uint32> PositionIndicies;
+	TArray<uint32> PositionIndices;
 	TArray<uint32> UVIndices;
 	TArray<uint32> NormalIndices;
 
