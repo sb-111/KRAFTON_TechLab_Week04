@@ -152,6 +152,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="Public\Mesh\ObjImporter.h" />
     <ClInclude Include="Global\Name.h" />
     <ClInclude Include="Global\NameTable.h" />
     <ClInclude Include="Global\Quat.h" />
@@ -234,6 +235,7 @@
     <ClInclude Include="Public\\Utility\\Metadata.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="Private\Mesh\ObjImporter.cpp" />
     <ClCompile Include="Global\Name.cpp" />
     <ClCompile Include="Global\NameTable.cpp" />
     <ClCompile Include="Private\Math\AABB.cpp" />

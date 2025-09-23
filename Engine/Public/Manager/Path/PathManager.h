@@ -21,7 +21,7 @@ public:
 	const path& GetWorldPath() const { return WorldPath; }
 	const path& GetConfigPath() const { return ConfigPath; }
 	const path& GetFontPath() const { return FontPath; }
-
+	const path& GetDataPath() const { return DataPath; }
 private:
 	path RootPath;
 	path AssetPath;
@@ -32,6 +32,7 @@ private:
 	path WorldPath;
 	path ConfigPath;
 	path FontPath;
+	path DataPath;
 
 	void InitializeRootPath();
 	void GetEssentialPath();
