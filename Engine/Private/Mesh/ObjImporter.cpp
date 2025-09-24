@@ -239,8 +239,13 @@ bool FObjImporter::ParseMtlFile(const path& FilePath, TArray<FObjMaterialInfo>& 
 }
 void FObjImporter::ConvertObjToStaticMesh(const FObjInfo& ObjInfo, FStaticMesh& OutStaticMesh)
 {
+	// 이미 처리한 정점을 추적하기 위한 맵입니다.
+	// Key: "위치인덱스_UV인덱스_법선인덱스" 형태의 고유한 문자열 (예: "10_5_12")
+	// Value: 최종적으로 만들어질 OutStaticMesh.Vertices 배열의 인덱스
 	std::unordered_map<FString, uint32> VertexMap;
 
+	// 모든 면의 모든 꼭짓점을 순회합니다. 모델에 100개의 삼각형이 있다면,
+	// 이 루프는 300번 실행됩니다 (100개 면 * 면당 3개 꼭짓점).
 	for (size_t Idx = 0; Idx < ObjInfo.PositionIndices.size(); ++Idx)
 	{
 		uint32 PosIndex = ObjInfo.PositionIndices[Idx];
@@ -248,7 +253,7 @@ void FObjImporter::ConvertObjToStaticMesh(const FObjInfo& ObjInfo, FStaticMesh& 
 		uint32 NormalIndex = ObjInfo.NormalIndices[Idx];
 
 		FString VertexKey = std::format("{}_{}_{}", PosIndex, UVIndex, NormalIndex);
-
+		 
 		uint32 VertexIndex;
 		auto It = VertexMap.find(VertexKey);
 
@@ -288,20 +293,25 @@ void FObjImporter::ConvertObjToStaticMesh(const FObjInfo& ObjInfo, FStaticMesh& 
 	for (int32 Idx = 0; Idx < ObjInfo.MaterialGroups.Num(); ++Idx)
 	{
 		const auto& Group = ObjInfo.MaterialGroups[Idx];
-		FStaticMeshSection NewSection;
+		FMeshSection NewSection;
 		NewSection.MaterialIndex = Group.MaterialIndex;
-		NewSection.FirstIndex = Group.FirstFaceIndex * 3; // 1개 면 = 3개 인덱스
+
+		// 하나의 면은 3개의 꼭짓점을 가지므로, 최종 버퍼 인덱스는 FaceIndex * 3
+		NewSection.StartIndex = Group.FirstFaceIndex * 3; // 1개 면 = 3개 인덱스
 
 		if (Idx + 1 < ObjInfo.MaterialGroups.Num())
 		{
+			// 다음 그룹이 있다면, 우리 섹션의 크기는
+			// 다음 그룹의 시작 위치와 우리 그룹 시작 위치 차이
 			// 다음 그룹까지의 면 개수 * 3
-			NewSection.NumIndices = (ObjInfo.MaterialGroups[Idx + 1].FirstFaceIndex - Group.FirstFaceIndex) * 3;
+			NewSection.IndexCount = (ObjInfo.MaterialGroups[Idx + 1].FirstFaceIndex - Group.FirstFaceIndex) * 3;
 		}
 		else
 		{
+			// 이 그룹이 마지막 그룹이면, 자신의 시작 위치부터 버퍼의 맨끝까지 범위
 			// 마지막 그룹 - 끝까지의 면 개수 * 3
 			uint32 TotalFaces = ObjInfo.PositionIndices.size() / 3;
-			NewSection.NumIndices = (TotalFaces - Group.FirstFaceIndex) * 3;
+			NewSection.IndexCount = (TotalFaces - Group.FirstFaceIndex) * 3;
 		}
 
 		OutStaticMesh.Sections.Add(NewSection);
@@ -317,16 +327,16 @@ void FObjImporter::ConvertObjToStaticMesh(const FObjInfo& ObjInfo, FStaticMesh& 
 		StaticMat.SpecularColor = ObjMat.SpecularColor;
 		StaticMat.SpecularExponent = ObjMat.SpecularExponent;
 		StaticMat.Alpha = ObjMat.Alpha;
-		StaticMat.SpecularPath = ObjMat.SpecularPath;
-		StaticMat.DiffusePath = ObjMat.DiffuseTexturePath;
+		StaticMat.SpecularPath = ObjMat.SpecularTexturePathFileName;
+		StaticMat.DiffusePath = ObjMat.DiffuseTexturePathFileName;
 
-		if (!ObjMat.DiffuseTexturePath.empty())
+		if (!ObjMat.DiffuseTexturePathFileName.empty())
 		{
-			StaticMat.DiffusePath = ObjMat.DiffuseTexturePath;
+			StaticMat.DiffusePath = ObjMat.DiffuseTexturePathFileName;
 			StaticMat.bUseTexture = true;
 		}
 		//StaticMat.bUseTexture =
-		// 
+		//  
 		//if (!ObjMat.DiffuseTexturePath.empty())
 		//{
 		//	//StaticMat.DiffuseSRV = UResourceManager::GetInstance().GetTexture(ObjMat.DiffuseTexturePath);
@@ -343,9 +353,9 @@ void FObjImporter::ConvertObjToStaticMesh(const FObjInfo& ObjInfo, FStaticMesh& 
 	// create a single default section covering the whole index range
 	if (OutStaticMesh.Sections.IsEmpty() && !OutStaticMesh.Indices.IsEmpty())
 	{
-		FStaticMeshSection DefaultSection;
-		DefaultSection.FirstIndex = 0;
-		DefaultSection.NumIndices = static_cast<uint32>(OutStaticMesh.Indices.size());
+		FMeshSection DefaultSection;
+		DefaultSection.StartIndex = 0;
+		DefaultSection.IndexCount = static_cast<uint32>(OutStaticMesh.Indices.size());
 		DefaultSection.MaterialIndex = -1; // no material -> render with vertex color
 		OutStaticMesh.Sections.Add(DefaultSection);
 	}
